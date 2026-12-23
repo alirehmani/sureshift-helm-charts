@@ -4,7 +4,7 @@ This repository distributes deployment manifests for controlled Kubernetes evalu
 
 ## Install from a checkout
 
-Use chart 1.6.0-uat.2 with a matching release bundle. The API image must support the prepare-collector command. Older builds cannot start this chart's agent.
+Use chart 1.6.0-uat.3 with a matching release bundle. The API image must support the prepare-collector command. Older builds cannot start this chart's agent.
 
 1. Use Helm 3.19.4 and Kubernetes 1.29+ with Linux nodes. Confirm permissions for cluster-wide discovery, EndpointSlice lookup, NetworkPolicies and a read-only host mount of /var/log/pods.
 2. Prepare the sentinel namespace and a registry pull Secret there. Ensure nodes can pull both private images and the pinned upstream NATS and OpenTelemetry images. Restricted clusters can override broker.image and collector.image with digest-pinned mirrors. Renew expiring pull credentials separately.
@@ -39,4 +39,29 @@ helm repo update sureshift
 helm search repo sureshift/sentinel --devel
 ```
 
-Replace ./charts/sentinel in the installation command with sureshift/sentinel --version 1.6.0-uat.2. Keep the same private overrides. Never publish release values, rendered manifests, certificates or credentials. Review every public change before pushing. Workflow checks occur after upload.
+Replace ./charts/sentinel in the installation command with sureshift/sentinel --version 1.6.0-uat.3. Keep the same private overrides. Never publish release values, rendered manifests, certificates or credentials. Review every public change before pushing. Workflow checks occur after upload.
+
+## Authenticated live profile
+
+Use matching API and UI images with authenticated live support. For the production profile, pass a separate private values file on every install and upgrade. Configure TLS termination at a trusted ingress, route all paths to the console Service on port 3000 and preserve the Host header. Allow network traffic to the configured issuer and its token and signing key endpoints. Register the browser callback at the exact origin plus /auth/callback. Pre-create a namespaced Secret with key client-secret. Map exact group claims to viewer, responder or administrator. Unmapped users have no access. Review access to the installation as a whole before granting any group.
+
+```yaml
+mode: production
+identity:
+  origin: https://console.example.org
+  issuer: https://login.example.org
+  clientID: example-client
+  existingSecret: sentinel-oidc
+  groups:
+    example-readers: viewer
+    example-responders: responder
+    example-admins: administrator
+network:
+  ingressNamespace: gateway
+  ingressLabels: {app: gateway}
+  issuerCIDRs: ["192.0.2.10/32"]
+```
+
+All example values must be replaced. Do not expose the integration profile. Changes to identity and networking require a rollout. The integration profile remains the default for private, loopback-only evaluation. No ingress resource is created.
+
+For approved targets the optional protocol is tcp, http, redis, postgres, mysql or kafka. HTTP requires an explicit safe health path. Only configure a target after confirming that protocol checks from the console are authorized. Keep private values outside this repository.

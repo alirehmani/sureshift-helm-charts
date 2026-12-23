@@ -79,7 +79,7 @@ spec:
             - {name: SRE_FILE_LOGS, value: "true"}
             {{- end }}
             - {name: LISTEN_ADDR, value: "127.0.0.1:8080"}
-            {{- if eq $v.mode "integration" }}
+            {{- if has $v.mode (list "integration" "production") }}
             - {name: SRE_LIVE, value: "true"}
             - {name: SRE_TARGETS, value: {{ $v.operations.targets | toJson | quote }}}
             {{- if $v.operations.webhookSecret }}

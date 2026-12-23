@@ -21,16 +21,19 @@ seccompProfile: {type: RuntimeDefault}
 {{- end -}}
 {{- define "sre.validate" -}}
 {{- $v := .Values -}}
-{{- if or (ne $v.mode "integration") $v.metrics.enabled }}{{ fail "This chart supports the live integration profile only" }}{{ end -}}
+{{- if or (not (has $v.mode (list "integration" "production"))) $v.metrics.enabled }}{{ fail "Use the integration or production profile and the Metrics API" }}{{ end -}}
 {{- if gt (len .Release.Name) 48 }}{{ fail "release name must be at most 48 characters" }}{{ end -}}
 {{- $prod := eq $v.mode "production" -}}
-{{- if eq $v.mode "integration" }}
+{{- if has $v.mode (list "integration" "production") }}
 {{- if or (not $v.collector.traces) (ne $v.discovery.scope "cluster") (ne $v.collector.accessMode "ReadWriteMany") }}{{ fail "integration requires cluster discovery, traces and a shared queue with per-node directories" }}{{ end }}
 {{- if and $v.operations.webhookSecret (empty $v.operations.webhookIPs) }}{{ fail "allow webhook IPs before enabling delivery" }}{{ end }}
 {{- end }}
-{{- if and $v.collector.traces (or $prod (not $v.collector.jetstream) (not $v.collector.durable) (not $v.collector.enabled)) }}{{ fail "traces require durable JetStream in Kind or integration mode" }}{{ end -}}
+{{- if and $v.collector.traces (or (not $v.collector.jetstream) (not $v.collector.durable) (not $v.collector.enabled)) }}{{ fail "traces require durable JetStream" }}{{ end -}}
 {{- if and $v.collector.durable (not $v.collector.enabled) }}{{ fail "durable logs require collector.enabled" }}{{ end -}}
-{{- if and $prod $v.collector.enabled }}{{ fail "automatic file logs require Kind or integration mode" }}{{ end -}}
+{{- range $t := $v.operations.targets }}
+{{- if and (eq (default "" $t.protocol) "http") (empty $t.path) }}{{ fail "HTTP checks require an approved path" }}{{ end }}
+{{- if and $t.tls (has (default "" $t.protocol) (list "mysql" "postgres")) }}{{ fail "negotiated database TLS is unsupported by active checks" }}{{ end }}
+{{- end -}}
 {{- if not (has $v.mode (list "kind" "integration" "production")) }}{{ fail "mode must be kind, integration or production" }}{{ end -}}
 {{- if not (regexMatch "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$" $v.clusterID) }}{{ fail "clusterID required" }}{{ end -}}
 {{- if not (has $v.discovery.scope (list "cluster" "namespace")) }}{{ fail "invalid scope" }}{{ end -}}
@@ -42,7 +45,7 @@ seccompProfile: {type: RuntimeDefault}
 {{- if or (not (regexMatch "^https://[a-zA-Z0-9.-]+(:[0-9]+)?$" $v.identity.origin)) (not (regexMatch "^https://[a-zA-Z0-9.-]+(/[^?#]*)?$" $v.identity.issuer)) (empty $v.identity.clientID) (empty $v.identity.existingSecret) (empty $v.identity.groups) }}{{ fail "HTTPS origin, HTTPS issuer, clientID, existingSecret and group mapping required" }}{{ end -}}
 {{- range $g,$role := $v.identity.groups }}{{ if or (eq $g "*") (empty $g) (not (has $role (list "viewer" "responder" "administrator"))) }}{{ fail "invalid group mapping" }}{{ end }}{{ end -}}
 {{- if or (empty $v.network.issuerCIDRs) (empty $v.network.ingressNamespace) (empty $v.network.ingressLabels) }}{{ fail "configure exact trusted ingress and issuer egress" }}{{ end }}
-{{- else if or $v.identity.existingSecret $v.database.existingSecret }}{{ fail "Kind and integration modes accept no production identity or database credentials" }}
+{{- else if or $v.identity.origin $v.identity.issuer $v.identity.clientID $v.identity.groups $v.identity.existingSecret $v.database.existingSecret }}{{ fail "Kind and integration modes accept no production identity or database credentials" }}
 {{- end }}
 {{- if and $v.database.existingSecret (empty $v.network.databaseCIDRs) }}{{ fail "provide database egress" }}{{ end }}
 {{- if or (empty $v.network.dnsLabels) (empty $v.network.dnsNamespace) }}{{ fail "DNS selector required" }}{{ end }}

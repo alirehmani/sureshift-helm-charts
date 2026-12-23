@@ -1,5 +1,5 @@
 {{- if .Values.collector.jetstream }}
-{{- if or (eq .Values.mode "production") (not .Values.collector.enabled) (not .Values.collector.durable) }}{{ fail "JetStream requires the durable collector" }}{{ end }}
+{{- if or (not .Values.collector.enabled) (not .Values.collector.durable) }}{{ fail "JetStream requires the durable collector" }}{{ end }}
 {{- $name := printf "%s-nats" (include "sre.name" .) }}
 {{- $dns := printf "%s.%s.svc" $name .Release.Namespace }}
 {{- $ca := genCA "sentinel-broker" 365 }}
