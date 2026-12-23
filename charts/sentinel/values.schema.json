@@ -107,6 +107,8 @@
                 "minimum": 1,
                 "maximum": 65535
               },
+              "protocol": {"enum":["tcp","redis","mysql","postgres","kafka","http"]},
+              "path": {"type":"string","maxLength":128,"pattern":"^/[a-zA-Z0-9._/-]*$"},
               "tls": {
                 "type": "boolean"
               }
@@ -196,7 +198,7 @@
     },
     "mode": {
       "enum": [
-        "integration"
+        "integration", "production"
       ]
     },
     "clusterID": {

@@ -74,7 +74,7 @@ spec:
             matchLabels: {app.kubernetes.io/instance: {{ .Release.Name | quote }}, app.kubernetes.io/component: broker}
       ports: [{protocol: TCP, port: 4222}]
     {{- end }}
-    {{- if eq .Values.mode "integration" }}
+    {{- if has .Values.mode (list "integration" "production") }}
     {{- range .Values.operations.targets }}
     - to: [{ipBlock: {cidr: {{ printf "%s/32" .ip | quote }}}}]
       ports: [{protocol: TCP, port: {{ int .port }}}]

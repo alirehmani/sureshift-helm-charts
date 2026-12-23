@@ -28,7 +28,7 @@ spec:
 {{- $server := genSignedCert $dns nil (list $dns) 365 $ca }}
 {{- $client := genSignedCert "sre-filelog" nil (list "sre-filelog") 365 $ca }}
 {{- $certs := dict "server" $server "client" $client }}
-{{- if eq .Values.mode "integration" }}
+{{- if has .Values.mode (list "integration" "production") }}
 {{- $_ := set $certs "evidence" (genSignedCert "sre-evidence" nil (list "sre-evidence") 365 $ca) }}
 {{- end }}
 {{- if .Values.collector.traces }}
@@ -70,7 +70,7 @@ spec:
     - from:
         - podSelector:
             matchLabels: {{ include "sre.agent" . | nindent 14 }}
-        {{- if eq .Values.mode "integration" }}
+        {{- if has .Values.mode (list "integration" "production") }}
         - podSelector:
             matchLabels:
               sre.local/evidence-exporter: {{ .Release.Name | quote }}

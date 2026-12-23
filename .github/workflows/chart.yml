@@ -42,6 +42,12 @@ jobs:
           helm template sentinel site/*.tgz --kube-version 1.29.0 -n sentinel "${args[@]}" > "$output"
           for field in prepare-collector ReadWriteMany 'kind: DaemonSet' 'name: broker' 'name: ui'; do grep -qF "$field" "$output"; done
           if helm template sentinel "$chart" "${args[@]}" --set-string images.api=unversioned:latest >/dev/null 2>&1; then exit 1; fi
+          if helm template sentinel "$chart" "${args[@]}" --set mode=production >/dev/null 2>&1; then exit 1; fi
+          helm template sentinel "$chart" "${args[@]}" --set mode=production \
+            --set-string 'identity.origin=https://console.example.org,identity.issuer=https://login.example.org,identity.clientID=app,identity.existingSecret=oidc,identity.groups.team=viewer' \
+            --set-string 'network.ingressNamespace=gateway,network.ingressLabels.app=gateway,network.issuerCIDRs[0]=192.0.2.10/32' > "$output"
+          grep -q 'SRE_AUTH_MODE, value: "oidc"' "$output"
+          grep -q 'name: SRE_LIVE' "$output"
           helm repo index site
           echo 'PASS Sentinel Helm package'
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5

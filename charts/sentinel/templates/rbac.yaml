@@ -18,7 +18,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   {{- end }}
 rules:
-  {{- if eq .Values.mode "integration" }}
+  {{- if has .Values.mode (list "integration" "production") }}
   - apiGroups: ["metrics.k8s.io"]
     resources: [pods]
     verbs: [list]
