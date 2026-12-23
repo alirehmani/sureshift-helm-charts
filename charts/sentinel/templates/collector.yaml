@@ -1,0 +1,198 @@
+{{- if .Values.collector.enabled }}
+{{- include "sre.validate" . }}
+{{- $n := include "sre.name" . }}
+{{- $ns := .Release.Namespace }}
+{{- $durable := .Values.collector.durable }}
+{{- if $durable }}
+{{- range $part := list "queue" "ledger" }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $n }}-{{ $part }}
+  namespace: {{ $ns }}
+spec:
+  {{- if and (eq $part "queue") $.Values.collector.queueStorageClass }}
+  storageClassName: {{ $.Values.collector.queueStorageClass | quote }}
+  {{- else if and (eq $part "ledger") $.Values.storage.ledgerClass }}
+  storageClassName: {{ $.Values.storage.ledgerClass | quote }}
+  {{- end }}
+  accessModes: [{{ ternary $.Values.collector.accessMode "ReadWriteOnce" (eq $part "queue") }}]
+  resources:
+    requests:
+      storage: {{ ternary $.Values.storage.queueSize $.Values.storage.ledgerSize (eq $part "queue") | quote }}
+{{- end }}
+{{- end }}
+{{- $dns := printf "%s-logs.%s.svc" $n $ns }}
+{{- $ca := genCA (printf "%s-logs" $n) 365 }}
+{{- $server := genSignedCert $dns nil (list $dns) 365 $ca }}
+{{- $client := genSignedCert "sre-filelog" nil (list "sre-filelog") 365 $ca }}
+{{- $certs := dict "server" $server "client" $client }}
+{{- if eq .Values.mode "integration" }}
+{{- $_ := set $certs "evidence" (genSignedCert "sre-evidence" nil (list "sre-evidence") 365 $ca) }}
+{{- end }}
+{{- if .Values.collector.traces }}
+{{- $_ := set $certs "traces" (genSignedCert "sre-traces" nil (list "sre-traces") 365 $ca) }}
+{{- end }}
+{{- range $role, $cert := $certs }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $n }}-{{ $role }}
+  namespace: {{ $ns }}
+type: kubernetes.io/tls
+data:
+  ca.crt: {{ $ca.Cert | b64enc }}
+  tls.crt: {{ $cert.Cert | b64enc }}
+  tls.key: {{ $cert.Key | b64enc }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}-logs
+  namespace: {{ $ns }}
+spec:
+  selector: {{ include "sre.selector" . | nindent 4 }}
+  ports: [{name: https, port: 4318, targetPort: 4318}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $n }}-logs
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: {{ include "sre.selector" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{ include "sre.agent" . | nindent 14 }}
+        {{- if eq .Values.mode "integration" }}
+        - podSelector:
+            matchLabels:
+              sre.local/evidence-exporter: {{ .Release.Name | quote }}
+        {{- end }}
+        {{- if .Values.collector.traces }}
+        - podSelector:
+            matchLabels:
+              sre.local/trace-exporter: {{ .Release.Name | quote }}
+        {{- end }}
+      ports: [{protocol: TCP, port: 4318}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $n }}-agent
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: {{ include "sre.agent" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {{ include "sre.selector" . | nindent 14 }}
+      ports: [{protocol: TCP, port: 4318}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.network.dnsNamespace | quote }}}
+          podSelector:
+            matchLabels: {{ toYaml .Values.network.dnsLabels | nindent 14 }}
+        {{- range .Values.network.dnsIPs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{protocol: TCP, port: 53}, {protocol: UDP, port: 53}]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $n }}-agent
+  namespace: {{ $ns }}
+spec:
+  selector:
+    matchLabels: {{ include "sre.agent" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ include "sre.agent" . | nindent 8 }}
+      annotations:
+        sre.local/log-certificate: {{ .Release.Revision | quote }}
+    spec:
+      {{- include "sre.pullSecrets" . | nindent 6 }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        {{- with .Values.consoleArchitecture }}
+        kubernetes.io/arch: {{ . | quote }}
+        {{- end }}
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      securityContext:
+        {{- if $durable }}
+        fsGroup: 10003
+        {{- end }}
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: prepare-config
+          image: {{ .Values.images.api | quote }}
+          imagePullPolicy: IfNotPresent
+          args: ["prepare-collector"]
+          env:
+            - {name: SENTINEL_NAMESPACE, value: {{ $ns | quote }}}
+            - {name: SENTINEL_NAME, value: {{ $n | quote }}}
+          securityContext:
+            runAsUser: 10003
+            runAsGroup: 10003
+            {{- include "sre.secure" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/sre/config}
+      containers:
+        - name: collector
+          image: {{ .Values.collector.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args: ["--config=/etc/sre/config/collector.yaml"]
+          env:
+            - name: SRE_NODE
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - {name: GOMEMLIMIT, value: "160MiB"}
+          securityContext:
+            runAsUser: 10003
+            runAsGroup: 0
+            {{- include "sre.secure" . | nindent 12 }}
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /, port: 13133}
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: {path: /, port: 13133}
+            periodSeconds: 15
+            initialDelaySeconds: 15
+          volumeMounts:
+            {{- if $durable }}
+            - {name: queue, mountPath: /state}
+            {{- end }}
+            - {name: files, mountPath: /var/log/pods, readOnly: true}
+            - {name: client, mountPath: /etc/sre/client, readOnly: true}
+            - {name: config, mountPath: /etc/sre/config, readOnly: true}
+      volumes:
+        {{- if $durable }}
+        - name: queue
+          persistentVolumeClaim: {claimName: {{ $n }}-queue}
+        {{- end }}
+        - name: files
+          hostPath: {path: /var/log/pods, type: Directory}
+        - name: client
+          secret: {secretName: {{ $n }}-client, defaultMode: 288}
+        - name: config
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+{{- end }}

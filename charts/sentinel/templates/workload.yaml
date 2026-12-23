@@ -1,0 +1,208 @@
+{{- include "sre.validate" . }}
+{{- $v := .Values }}
+{{- if gt (int $v.retention.routineMinutes) (int $v.retention.evidenceMinutes) }}{{ fail "routineMinutes must not exceed evidenceMinutes" }}{{ end }}
+{{- $prod := eq $v.mode "production" }}
+{{- $name := include "sre.name" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "sre.selector" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: {{ include "sre.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ include "sre.selector" . | nindent 8 }}
+      annotations:
+        {{- if $v.collector.enabled }}
+        sre.local/log-certificate: {{ .Release.Revision | quote }}
+        {{- end }}
+        sre.local/revision: {{ $v.revision | quote }}
+    spec:
+      {{- include "sre.pullSecrets" . | nindent 6 }}
+      nodeSelector:
+        kubernetes.io/os: linux
+        {{- with $v.consoleArchitecture }}
+        kubernetes.io/arch: {{ . | quote }}
+        {{- end }}
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: api
+          image: {{ $v.images.api | quote }}
+          imagePullPolicy: {{ ternary "IfNotPresent" "Never" (ne $v.mode "kind") }}
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 10001
+            {{- include "sre.secure" . | nindent 12 }}
+          resources: {{ toYaml $v.resources.api | nindent 12 }}
+          volumeMounts:
+            {{- if $v.metrics.enabled }}
+            - {name: kubelet, mountPath: /etc/sre/kubelet, readOnly: true}
+            {{- end }}
+            {{- if $v.collector.enabled }}
+            - {name: log-server, mountPath: /etc/sre/log-server, readOnly: true}
+            {{- end }}
+            {{- if $v.collector.durable }}
+            {{- if $v.collector.jetstream }}
+            - {name: broker, mountPath: /etc/sre/broker, readOnly: true}
+            {{- end }}
+            - {name: ledger, mountPath: /ledger}
+            {{- end }}
+            - {name: discovery, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+          env:
+            {{- if $v.metrics.enabled }}
+            - {name: SRE_KUBELET_NAME, value: {{ $v.metrics.node | quote }}}
+            - {name: SRE_KUBELET_IP, value: {{ $v.metrics.ip | quote }}}
+            {{- end }}
+            {{- if $v.collector.enabled }}
+            {{- if $v.collector.durable }}
+            {{- if $v.collector.jetstream }}
+            {{- if $v.collector.traces }}
+            - {name: SRE_TRACE_STREAM, value: "true"}
+            {{- end }}
+            - {name: SRE_NATS_ADDR, value: "{{ $name }}-nats.{{ .Release.Namespace }}.svc:4222"}
+            {{- end }}
+            - {name: SRE_LOG_LEDGER, value: "/ledger/window.json"}
+            {{- end }}
+            - {name: SRE_FILE_LOGS, value: "true"}
+            {{- end }}
+            - {name: LISTEN_ADDR, value: "127.0.0.1:8080"}
+            {{- if eq $v.mode "integration" }}
+            - {name: SRE_LIVE, value: "true"}
+            - {name: SRE_TARGETS, value: {{ $v.operations.targets | toJson | quote }}}
+            {{- if $v.operations.webhookSecret }}
+            - {name: SRE_CHANNEL, value: {{ $v.operations.channel | quote }}}
+            - {name: SRE_WEBHOOK_IPS, value: {{ join "," $v.operations.webhookIPs | quote }}}
+            - name: SRE_WEBHOOK
+              valueFrom:
+                secretKeyRef: {name: {{ $v.operations.webhookSecret | quote }}, key: url}
+            {{- end }}
+            {{- end }}
+            - {name: SRE_RETENTION, value: {{ $v.retention | toJson | quote }}}
+            - {name: SRE_CLUSTER_ID, value: {{ $v.clusterID | quote }}}
+            - {name: SRE_DISCOVERY_SCOPE, value: {{ $v.discovery.scope | quote }}}
+            {{- if eq $v.discovery.scope "namespace" }}
+            - name: SRE_DISCOVERY_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            {{- end }}
+            - {name: SRE_DISCOVER_NODES, value: {{ $v.discovery.nodes | quote }}}
+            - {name: SRE_DISCOVER_PV, value: {{ $v.discovery.volumes | quote }}}
+            - {name: SRE_DISCOVER_INGRESS, value: {{ $v.discovery.ingress | quote }}}
+            - {name: SRE_ENV, value: {{ ternary "production" "development" $prod | quote }}}
+            - {name: SRE_AUTH_MODE, value: {{ ternary "oidc" "local" $prod | quote }}}
+            {{- if $prod }}
+            - {name: SRE_UI_ORIGIN, value: {{ $v.identity.origin | quote }}}
+            - {name: SRE_OIDC_ISSUER, value: {{ $v.identity.issuer | quote }}}
+            - {name: SRE_OIDC_CLIENT_ID, value: {{ $v.identity.clientID | quote }}}
+            - {name: SRE_OIDC_SCOPES, value: {{ $v.identity.scopes | quote }}}
+            - {name: SRE_OIDC_GROUPS, value: {{ $v.identity.groups | toJson | quote }}}
+            - name: SRE_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ $v.identity.existingSecret | quote }}, key: client-secret}
+            {{- if $v.database.existingSecret }}
+            - name: SRE_DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: {{ $v.database.existingSecret | quote }}, key: database-url}
+            {{- end }}
+            {{- end }}
+          startupProbe:
+            exec: {command: [/api, healthz]}
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            exec: {command: [/api, readyz]}
+            periodSeconds: 5
+            timeoutSeconds: 4
+          livenessProbe:
+            exec: {command: [/api, healthz]}
+            periodSeconds: 15
+            timeoutSeconds: 4
+        - name: ui
+          image: {{ $v.images.ui | quote }}
+          imagePullPolicy: {{ ternary "IfNotPresent" "Never" (ne $v.mode "kind") }}
+          securityContext:
+            runAsUser: 10002
+            runAsGroup: 10002
+            {{- include "sre.secure" . | nindent 12 }}
+          resources: {{ toYaml $v.resources.ui | nindent 12 }}
+          env:
+            - {name: HOSTNAME, value: {{ ternary "0.0.0.0" "127.0.0.1" $prod | quote }}}
+            - {name: PORT, value: "3000"}
+            - {name: SRE_ENV, value: {{ ternary "production" "development" $prod | quote }}}
+            - {name: SRE_API_URL, value: "http://127.0.0.1:8080"}
+            {{- if $prod }}
+            - {name: SRE_UI_ORIGIN, value: {{ $v.identity.origin | quote }}}
+            {{- end }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: cache, mountPath: /app/.next/cache}
+          startupProbe:
+            exec: &http
+              command: ["node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+            periodSeconds: 4
+            failureThreshold: 30
+            timeoutSeconds: 4
+          readinessProbe:
+            exec: *http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: *http
+            periodSeconds: 20
+            timeoutSeconds: 5
+      volumes:
+        {{- if $v.metrics.enabled }}
+        - {name: kubelet, configMap: {name: {{ $name }}-metrics}}
+        {{- end }}
+        {{- if $v.collector.jetstream }}
+        - {name: broker, secret: {secretName: {{ $name }}-nats-client, defaultMode: 0440}}
+        {{- end }}
+        - name: tmp
+          emptyDir: {sizeLimit: 32Mi}
+        - name: cache
+          emptyDir: {sizeLimit: 96Mi}
+        {{- if $v.collector.enabled }}
+        - name: log-server
+          secret: {secretName: {{ $name }}-server, defaultMode: 288}
+        {{- end }}
+        {{- if $v.collector.durable }}
+        - name: ledger
+          persistentVolumeClaim: {claimName: {{ $name }}-ledger}
+        {{- end }}
+        - name: discovery
+          projected:
+            defaultMode: 288
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef: {fieldPath: metadata.namespace}
+{{- if $prod }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: ClusterIP
+  selector: {{ include "sre.selector" . | nindent 4 }}
+  ports: [{name: http, port: 3000, targetPort: 3000}]
+{{- end }}

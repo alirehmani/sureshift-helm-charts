@@ -1,0 +1,110 @@
+{{- if .Values.collector.jetstream }}
+{{- if or (eq .Values.mode "production") (not .Values.collector.enabled) (not .Values.collector.durable) }}{{ fail "JetStream requires the durable collector" }}{{ end }}
+{{- $name := printf "%s-nats" (include "sre.name" .) }}
+{{- $dns := printf "%s.%s.svc" $name .Release.Namespace }}
+{{- $ca := genCA "sentinel-broker" 365 }}
+{{- $server := genSignedCert $dns nil (list $dns) 365 $ca }}
+{{- $client := genSignedCert "sentinel-api" nil (list "sentinel-api") 365 $ca }}
+{{- range $role, $crt := dict "server" $server "client" $client }}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: {{ $name }}-{{ $role }}, namespace: {{ $.Release.Namespace }}}
+type: Opaque
+data:
+  ca.crt: {{ $ca.Cert | b64enc }}
+  tls.crt: {{ $crt.Cert | b64enc }}
+  tls.key: {{ $crt.Key | b64enc }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+data:
+  broker.conf: |
+    server_name: sentinel
+    port: 4222
+    tls {
+      cert_file: "/cert/tls.crt"
+      key_file: "/cert/tls.key"
+      ca_file: "/cert/ca.crt"
+      verify: true
+    }
+    jetstream {
+      store_dir: "/state/js"
+      max_file_store: 192MB
+      max_memory_store: 32MB
+      sync_interval: always
+    }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+spec:
+  {{- with .Values.storage.brokerClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ .Values.storage.brokerSize | quote }}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+spec:
+  selector: {app.kubernetes.io/instance: {{ .Release.Name | quote }}, app.kubernetes.io/component: broker}
+  ports: [{name: nats, port: 4222}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name | quote }}, app.kubernetes.io/component: broker}
+  template:
+    metadata:
+      labels:
+        {{- include "sre.labels" . | nindent 8 }}
+        app.kubernetes.io/component: broker
+      annotations:
+        sre.local/broker-certificate: {{ $server.Cert | sha256sum | quote }}
+    spec:
+      {{- include "sre.pullSecrets" . | nindent 6 }}
+      automountServiceAccountToken: false
+      nodeSelector: {kubernetes.io/os: linux}
+      enableServiceLinks: false
+      securityContext: {runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      containers:
+        - name: broker
+          image: {{ .Values.broker.image | quote }}
+          args: ["-c", "/config/broker.conf"]
+          securityContext: {{ include "sre.secure" . | nindent 12 }}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          ports: [{name: nats, containerPort: 4222}]
+          readinessProbe: {tcpSocket: {port: nats}, periodSeconds: 5}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: cert, mountPath: /cert, readOnly: true}
+            - {name: state, mountPath: /state}
+      volumes:
+        - {name: config, configMap: {name: {{ $name }}}}
+        - {name: cert, secret: {secretName: {{ $name }}-server, defaultMode: 0440}}
+        - {name: state, persistentVolumeClaim: {claimName: {{ $name }}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name | quote }}, app.kubernetes.io/component: broker}
+  policyTypes: [Ingress, Egress]
+  egress: []
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{ include "sre.selector" . | nindent 14 }}
+      ports: [{protocol: TCP, port: 4222}]
+{{- end }}

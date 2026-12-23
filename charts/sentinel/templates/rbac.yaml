@@ -1,0 +1,64 @@
+{{- include "sre.validate" . }}
+{{- $cluster := eq .Values.discovery.scope "cluster" }}
+{{- $prefix := ternary "Cluster" "" $cluster }}
+{{- $name := include "sre.name" . }}
+{{- $role := ternary (include "sre.global" .) $name $cluster }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $prefix }}Role
+metadata:
+  name: {{ $role }}
+  {{- if not $cluster }}
+  namespace: {{ .Release.Namespace }}
+  {{- end }}
+rules:
+  {{- if eq .Values.mode "integration" }}
+  - apiGroups: ["metrics.k8s.io"]
+    resources: [pods]
+    verbs: [list]
+  {{- end }}
+  - apiGroups: [""]
+    resources: [pods, services, persistentvolumeclaims, events{{ if $cluster }}, namespaces{{ end }}{{ if .Values.discovery.nodes }}, nodes{{ end }}{{ if .Values.discovery.volumes }}, persistentvolumes{{ end }}]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+  {{- if .Values.discovery.ingress }}
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $prefix }}RoleBinding
+metadata:
+  name: {{ $role }}
+  {{- if not $cluster }}
+  namespace: {{ .Release.Namespace }}
+  {{- end }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: {{ $prefix }}Role
+  name: {{ $role }}

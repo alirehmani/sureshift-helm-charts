@@ -1,0 +1,104 @@
+{{- include "sre.validate" . }}
+{{- $net := .Values.network }}
+{{- $prod := eq .Values.mode "production" }}
+{{- $targets := $net.apiServer }}
+{{- if not $targets }}
+  {{- $svc := lookup "v1" "Service" "default" "kubernetes" }}
+  {{- $slices := lookup "discovery.k8s.io/v1" "EndpointSlice" "default" "" }}
+  {{- if $svc }}
+    {{- $targets = append $targets (dict "ip" $svc.spec.clusterIP "port" (first $svc.spec.ports).port) }}
+    {{- range $slices.items }}
+      {{- if eq (index (default dict .metadata.labels) "kubernetes.io/service-name") "kubernetes" }}
+        {{- $ports := .ports }}
+        {{- range .endpoints }}
+          {{- if ne (toString .conditions.ready) "false" }}
+            {{- range $ip := .addresses }}
+              {{- range $ports }}
+                {{- if and .port (eq (default "TCP" .protocol) "TCP") }}
+                  {{- $targets = append $targets (dict "ip" $ip "port" .port) }}
+                {{- end }}
+              {{- end }}
+            {{- end }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- if not $targets }}{{ fail "supply network.apiServer for offline rendering or permit Kubernetes endpoint lookup" }}{{ end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  namespace: {{ .Release.Namespace }}
+  name: {{ include "sre.name" . }}-isolate
+spec:
+  podSelector:
+    matchLabels: {{ include "sre.labels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  namespace: {{ .Release.Namespace }}
+  name: {{ include "sre.name" . }}-allow
+spec:
+  podSelector:
+    matchLabels: {{ include "sre.selector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  {{- if $prod }}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $net.ingressNamespace | quote }}}
+          podSelector:
+            matchLabels: {{ toYaml $net.ingressLabels | nindent 14 }}
+      ports: [{protocol: TCP, port: 3000}]
+  {{- else }}
+  ingress: []
+  {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $net.dnsNamespace | quote }}}
+          podSelector:
+            matchLabels: {{ toYaml $net.dnsLabels | nindent 14 }}
+        {{- range $net.dnsIPs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    {{- if .Values.collector.jetstream }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/instance: {{ .Release.Name | quote }}, app.kubernetes.io/component: broker}
+      ports: [{protocol: TCP, port: 4222}]
+    {{- end }}
+    {{- if eq .Values.mode "integration" }}
+    {{- range .Values.operations.targets }}
+    - to: [{ipBlock: {cidr: {{ printf "%s/32" .ip | quote }}}}]
+      ports: [{protocol: TCP, port: {{ int .port }}}]
+    {{- end }}
+    {{- range .Values.operations.webhookIPs }}
+    - to: [{ipBlock: {cidr: {{ printf "%s/32" . | quote }}}}]
+      ports: [{protocol: TCP, port: 443}]
+    {{- end }}
+    {{- end }}
+    {{- range $targets }}
+    {{- if not (regexMatch "^[a-fA-F0-9.:]+$" .ip) }}{{ fail "single API IP required" }}{{ end }}
+    - to:
+        - ipBlock: {cidr: {{ printf "%s/%s" .ip (ternary "128" "32" (contains ":" .ip)) | quote }}}
+      ports: [{protocol: TCP, port: {{ int .port }}}]
+    {{- end }}
+    {{- if $prod }}
+    {{- range $net.issuerCIDRs }}
+    - to: [{ipBlock: {cidr: {{ . | quote }}}}]
+      ports: [{protocol: TCP, port: 443}]
+    {{- end }}
+    {{- if $.Values.database.existingSecret }}
+    {{- range $net.databaseCIDRs }}
+    - to: [{ipBlock: {cidr: {{ . | quote }}}}]
+      ports: [{protocol: TCP, port: {{ $.Values.database.port }}}]
+    {{- end }}
+    {{- end }}
+    {{- end }}

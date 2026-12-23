@@ -1,0 +1,11 @@
+*.tgz
+*.pem
+*.key
+.env*
+**/values-*.yaml
+**/values-*.yml
+**/kubeconfig*
+**/secrets.*
+**/rendered.*
+site/
+.DS_Store

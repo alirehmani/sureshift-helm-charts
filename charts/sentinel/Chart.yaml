@@ -1,0 +1,7 @@
+apiVersion: v2
+name: sentinel
+description: SureShift Sentinel discovery, live telemetry and operator console
+type: application
+version: 1.6.0-uat.2
+appVersion: "live-candidate"
+kubeVersion: ">=1.29.0-0"

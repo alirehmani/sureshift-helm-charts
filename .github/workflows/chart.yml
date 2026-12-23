@@ -1,0 +1,65 @@
+name: Sentinel Helm chart
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the current chart to GitHub Pages
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4
+        with:
+          version: v3.19.4
+      - name: Check deployment files and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          chart=charts/sentinel
+          mkdir site
+          cd "$chart"
+          allowed=(Chart.yaml values.yaml values.schema.json templates/{NOTES.txt,_helpers.tpl,broker.yaml,collector.yaml,network.yaml,rbac.yaml,workload.yaml})
+          diff -u <(printf '%s\n' "${allowed[@]}" | sort) <(find . ! -type d -printf '%P\n' | sort)
+          if find . -type l | grep -q . || grep -riEq 'dkr[.]ecr[.]|BEGIN .*PRIVATE KEY|log_statements|transform/|processors:|ParseJSON|ExtractPatterns|IsMatch[(]|github[.]com/' .; then
+            echo "FAIL chart contains unexpected content"
+            exit 1
+          fi
+          cd ../..
+          args=(--set-string clusterID=offline --set "network.apiServer[0].ip=192.0.2.1,network.apiServer[0].port=443")
+          for name in api ui; do args+=(--set-string "images.$name=registry.invalid/$name@sha256:$(printf '%064d' 1)"); done
+          helm lint "$chart" "${args[@]}" --kube-version 1.29.0
+          helm package "$chart" --destination site
+          output=$(mktemp)
+          trap 'rm -f "$output"' EXIT
+          helm template sentinel site/*.tgz --kube-version 1.29.0 -n sentinel "${args[@]}" > "$output"
+          for field in prepare-collector ReadWriteMany 'kind: DaemonSet' 'name: broker' 'name: ui'; do grep -qF "$field" "$output"; done
+          if helm template sentinel "$chart" "${args[@]}" --set-string images.api=unversioned:latest >/dev/null 2>&1; then exit 1; fi
+          helm repo index site
+          echo 'PASS Sentinel Helm package'
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_name == github.event.repository.default_branch
+        with:
+          path: site
+  deploy:
+    needs: package
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@v4
