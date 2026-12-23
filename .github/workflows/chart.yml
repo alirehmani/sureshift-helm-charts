@@ -1,23 +1,22 @@
 name: Sentinel Helm chart
 on:
-  pull_request:
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish the current chart to GitHub Pages
-        type: boolean
-        default: false
+  push:
+    branches: [main]
+concurrency:
+  group: sentinel-helm-pages
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   package:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
-      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
         with:
           version: v3.19.4
       - name: Check deployment files and package
@@ -45,13 +44,13 @@ jobs:
           if helm template sentinel "$chart" "${args[@]}" --set-string images.api=unversioned:latest >/dev/null 2>&1; then exit 1; fi
           helm repo index site
           echo 'PASS Sentinel Helm package'
-      - uses: actions/upload-pages-artifact@v3
-        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_name == github.event.repository.default_branch
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
+        if: github.ref == 'refs/heads/main'
         with:
           path: site
   deploy:
     needs: package
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_name == github.event.repository.default_branch
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -62,4 +61,4 @@ jobs:
       url: ${{ steps.publish.outputs.page_url }}
     steps:
       - id: publish
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

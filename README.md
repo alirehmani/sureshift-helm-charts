@@ -31,7 +31,7 @@ The chart installs a console Deployment, a NATS JetStream Deployment, an OpenTel
 
 ## Optional Helm repository
 
-In GitHub Pages settings choose GitHub Actions as the source. Run the Sentinel Helm chart workflow from the default branch. Leave publish unchecked for validation alone. Select publish to deploy the current package and index to Pages. Pull requests only validate. No AWS access or Git tags are needed. The site serves one version at a time. Archive previous packages privately for rollback and bump Chart.yaml before each release.
+In GitHub Pages settings choose GitHub Actions as the source. Each push to main validates and packages the chart, then publishes the current package and index to Pages if validation succeeds. Pull requests, tags and other branches do not trigger this workflow. Manual dispatch is disabled. No AWS access or Git tags are needed. The site serves one version at a time. Archive previous packages privately for rollback and bump Chart.yaml before each release.
 
 ```bash
 helm repo add sureshift "${PAGES_URL:?published Pages base URL}"
