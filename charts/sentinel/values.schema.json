@@ -288,6 +288,14 @@
         },
         "ingress": {
           "type": "boolean"
+        },
+        "extended": {
+          "type": "boolean"
+        },
+        "initialBudgetSeconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 600
         }
       },
       "required": [
@@ -791,6 +799,97 @@
               }
             }
           }
+        },
+        "logText": {
+          "type": "boolean"
+        },
+        "ai": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": {
+              "type": "string",
+              "pattern": "^https://[^?# ]+/chat/completions$",
+              "maxLength": 512
+            },
+            "ip": {
+              "type": "string",
+              "format": "ipv4",
+              "pattern": "^[0-9]{1,3}([.][0-9]{1,3}){3}$"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "model": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,100}$"
+            },
+            "tokenFile": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+            }
+          },
+          "anyOf": [
+            {
+              "maxProperties": 0
+            },
+            {
+              "required": [
+                "endpoint",
+                "ip",
+                "port",
+                "model"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "origin",
+        "local"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "local",
+            "oidc"
+          ]
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "local": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "username",
+            "existingSecret",
+            "passwordHashKey"
+          ],
+          "properties": {
+            "username": {
+              "enum": [
+                "admin"
+              ]
+            },
+            "existingSecret": {
+              "type": "string",
+              "pattern": "^[a-z0-9.-]*$",
+              "maxLength": 253
+            },
+            "passwordHashKey": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._-]{1,100}$"
+            }
+          }
         }
       }
     }
@@ -805,7 +904,8 @@
     "database",
     "network",
     "revision",
-    "resources"
+    "resources",
+    "auth"
   ],
   "$schema": "http://json-schema.org/draft-07/schema#"
 }

@@ -33,20 +33,31 @@ jobs:
             exit 1
           fi
           cd ../..
-          args=(--set-string clusterID=offline --set "network.apiServer[0].ip=192.0.2.1,network.apiServer[0].port=443")
+          args=(--kube-version 1.29.0 --set-string clusterID=offline --set "network.apiServer[0].ip=192.0.2.1,network.apiServer[0].port=443")
           for name in api ui; do args+=(--set-string "images.$name=registry.invalid/$name@sha256:$(printf '%064d' 1)"); done
-          helm lint "$chart" "${args[@]}" --kube-version 1.29.0
+          local_args=("${args[@]}" --set-string auth.local.existingSecret=admin-fixture)
+          helm lint "$chart" "${local_args[@]}"
           helm package "$chart" --destination site
           output=$(mktemp)
           trap 'rm -f "$output"' EXIT
-          helm template sentinel site/*.tgz --kube-version 1.29.0 -n sentinel "${args[@]}" > "$output"
+          if helm template sentinel site/*.tgz "${args[@]}" >"$output" 2>&1; then
+            echo "FAIL missing administrator Secret reference was accepted"
+            exit 1
+          fi
+          grep -qF "local admin requires existingSecret" "$output"
+          helm template sentinel site/*.tgz -n sentinel "${local_args[@]}" > "$output"
+          [[ $(grep -cF 'SRE_AUTH_MODE, value: "password"' "$output") == 2 ]]
+          grep -qF 'secretName: "admin-fixture"' "$output"
+          grep -qF 'SRE_ADMIN_PASSWORD_FILE' "$output"
+          grep -qF 'SRE_DISCOVERY_BUDGET' "$output"
           for field in prepare-collector ReadWriteMany 'kind: DaemonSet' 'name: broker' 'name: ui'; do grep -qF "$field" "$output"; done
-          if helm template sentinel "$chart" "${args[@]}" --set-string images.api=unversioned:latest >/dev/null 2>&1; then exit 1; fi
+          if helm template sentinel "$chart" "${local_args[@]}" --set-string images.api=unversioned:latest >/dev/null 2>&1; then exit 1; fi
           if helm template sentinel "$chart" "${args[@]}" --set mode=production >/dev/null 2>&1; then exit 1; fi
           helm template sentinel "$chart" "${args[@]}" --set mode=production \
             --set-string 'identity.origin=https://console.example.org,identity.issuer=https://login.example.org,identity.clientID=app,identity.existingSecret=oidc,identity.groups.team=viewer' \
             --set-string 'network.ingressNamespace=gateway,network.ingressLabels.app=gateway,network.issuerCIDRs[0]=192.0.2.10/32' > "$output"
-          grep -q 'SRE_AUTH_MODE, value: "oidc"' "$output"
+          [[ $(grep -cF 'SRE_AUTH_MODE, value: "oidc"' "$output") == 2 ]]
+          if grep -qF 'admin-verifier' "$output"; then exit 1; fi
           grep -q 'name: SRE_LIVE' "$output"
           helm repo index site
           echo 'PASS Sentinel Helm package'

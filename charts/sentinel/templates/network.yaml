@@ -75,6 +75,10 @@ spec:
       ports: [{protocol: TCP, port: 4222}]
     {{- end }}
     {{- if has .Values.mode (list "integration" "production") }}
+    {{- with .Values.diagnostics.ai }}
+    - to: [{ipBlock: {cidr: {{ printf "%s/32" .ip | quote }}}}]
+      ports: [{protocol: TCP, port: {{ int .port }}}]
+    {{- end }}
     {{- range .Values.diagnostics.sources }}
     - to: [{ipBlock: {cidr: {{ printf "%s/32" .ip | quote }}}}]
       ports: [{protocol: TCP, port: {{ int .port }}}]

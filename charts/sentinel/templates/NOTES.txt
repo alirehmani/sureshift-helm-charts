@@ -1,10 +1,10 @@
 {{- if eq .Values.mode "integration" }}
-Sentinel live evaluation on {{ .Values.clusterID }}. This console grants local administrator access.
+Sentinel live evaluation on {{ .Values.clusterID }}. Sign in as admin with the password configured by your operator.
 Keep port-forward access limited to trusted operators.
 
 kubectl -n {{ .Release.Namespace }} port-forward --address 127.0.0.1 deployment/{{ include "sre.name" . }} 3000:3000
 
-Open http://127.0.0.1:3000 and check discovery freshness and signal coverage.
+Open {{ .Values.auth.origin }} and check discovery freshness and signal coverage.
 {{- else }}
 Sentinel {{ .Values.mode }} installation for {{ .Values.clusterID }}.
 {{- end }}
