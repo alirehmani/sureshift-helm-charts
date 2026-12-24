@@ -24,6 +24,8 @@ seccompProfile: {type: RuntimeDefault}
 {{- if or (not (has $v.mode (list "integration" "production"))) $v.metrics.enabled }}{{ fail "Use the integration or production profile and the Metrics API" }}{{ end -}}
 {{- if gt (len .Release.Name) 48 }}{{ fail "release name must be at most 48 characters" }}{{ end -}}
 {{- $prod := eq $v.mode "production" -}}
+{{- if and $v.diagnostics.contextJobs.enabled (or (ne $v.mode "integration") (not $v.diagnostics.contextJobs.admissionConfirmed) (empty $v.diagnostics.contextJobs.namespaces)) }}{{ fail "diagnostic Jobs require integration mode, explicit restricted admission and namespaces" }}{{ end }}
+{{- range $v.diagnostics.sources }}{{ if and (or .external .tokenFile .caFile .tenant) (empty .tlsName) }}{{ fail "managed/authenticated sources require TLS name" }}{{ end }}{{ if and (or .tokenFile .caFile) (empty $v.diagnostics.sourceSecret) }}{{ fail "source credentials require existing Secret" }}{{ end }}{{ end }}
 {{- if has $v.mode (list "integration" "production") }}
 {{- if or (not $v.collector.traces) (ne $v.discovery.scope "cluster") (ne $v.collector.accessMode "ReadWriteMany") }}{{ fail "integration requires cluster discovery, traces and a shared queue with per-node directories" }}{{ end }}
 {{- if and $v.operations.webhookSecret (empty $v.operations.webhookIPs) }}{{ fail "allow webhook IPs before enabling delivery" }}{{ end }}

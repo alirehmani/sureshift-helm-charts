@@ -22,6 +22,25 @@ rules:
   - apiGroups: ["metrics.k8s.io"]
     resources: [pods]
     verbs: [list]
+  {{- if .Values.diagnostics.logs }}
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: [get]
+  {{- end }}
+  - apiGroups: ["networking.k8s.io"]
+    resources: [networkpolicies]
+    verbs: [get, list]
+  {{- if .Values.diagnostics.extended }}
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: [gateways, httproutes, gatewayclasses]
+    verbs: [get, list]
+  - apiGroups: ["networking.k8s.io"]
+    resources: [ingressclasses]
+    verbs: [get]
+  - apiGroups: ["storage.k8s.io"]
+    resources: [storageclasses, volumeattachments]
+    verbs: [get, list]
+  {{- end }}
   {{- end }}
   - apiGroups: [""]
     resources: [pods, services, persistentvolumeclaims, events{{ if $cluster }}, namespaces{{ end }}{{ if .Values.discovery.nodes }}, nodes{{ end }}{{ if .Values.discovery.volumes }}, persistentvolumes{{ end }}]
