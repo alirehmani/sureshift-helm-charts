@@ -4,7 +4,7 @@ This repository distributes deployment manifests for controlled Kubernetes evalu
 
 ## Install from a checkout
 
-Use chart 1.6.0-uat.3 with a matching release bundle. The API image must support the prepare-collector command. Older builds cannot start this chart's agent.
+Use chart 1.6.0-uat.4 with a matching release bundle. The API image must support the prepare-collector command. Older builds cannot start this chart's agent.
 
 1. Use Helm 3.19.4 and Kubernetes 1.29+ with Linux nodes. Confirm permissions for cluster-wide discovery, EndpointSlice lookup, NetworkPolicies and a read-only host mount of /var/log/pods.
 2. Prepare the sentinel namespace and a registry pull Secret there. Ensure nodes can pull both private images and the pinned upstream NATS and OpenTelemetry images. Restricted clusters can override broker.image and collector.image with digest-pinned mirrors. Renew expiring pull credentials separately.
@@ -39,7 +39,7 @@ helm repo update sureshift
 helm search repo sureshift/sentinel --devel
 ```
 
-Replace ./charts/sentinel in the installation command with sureshift/sentinel --version 1.6.0-uat.3. Keep the same private overrides. Never publish release values, rendered manifests, certificates or credentials. Review every public change before pushing. Workflow checks occur after upload.
+Replace ./charts/sentinel in the installation command with sureshift/sentinel --version 1.6.0-uat.4. Keep the same private overrides. Never publish release values, rendered manifests, certificates or credentials. Review every public change before pushing. Workflow checks occur after upload.
 
 ## Authenticated live profile
 
@@ -65,3 +65,34 @@ network:
 All example values must be replaced. Do not expose the integration profile. Changes to identity and networking require a rollout. The integration profile remains the default for private, loopback-only evaluation. No ingress resource is created.
 
 For approved targets the optional protocol is tcp, http, redis, postgres, mysql or kafka. HTTP requires an explicit safe health path. Only configure a target after confirming that protocol checks from the console are authorized. Keep private values outside this repository.
+
+## Diagnostics and telemetry sources
+
+The default `diagnostics.logs: true` permits the live profile to read bounded current and previous pod logs using scoped Kubernetes RBAC. No extra monitoring stack is needed. Existing collector/JetStream settings are unchanged. Sentinel discovers known telemetry components based on workload and endpoint evidence; source discovery does not authorize traffic.
+
+Optional `diagnostics.sources` entries authorize a specific discovered Service, IPv4 ClusterIP and TCP service port. The operator verifies the service address and label names once per telemetry backend, not once per application. Example (replace all example values with your own):
+
+```yaml
+diagnostics:
+  logs: true
+  sources:
+    - kind: loki
+      namespace: observability
+      service: logs
+      ip: 10.2.1.3
+      port: 3100
+      uidLabel: pod_uid
+      namespaceLabel: namespace
+      containerLabel: container
+      attemptLabel: restart_count
+    - kind: prometheus-compatible
+      namespace: observability
+      service: metrics
+      ip: 10.2.1.4
+      port: 9090
+      uidLabel: uid
+      namespaceLabel: namespace
+      containerLabel: container
+```
+
+These are illustrative ports and labels, not assumed defaults. Only ready EndpointSlice targets of the discovered provider qualify. Optional `tlsName` enables verified HTTPS via the approved IP; plain HTTP is suitable only for trusted internal query endpoints. Tenant/authenticated endpoints require a future credential adapter. NetworkPolicy behavior for Service-IP traffic is implementation-dependent; if connectivity cannot be established from Sentinel, report source unavailable/unknown and retain native collection. Keep `sources: []` for zero-configuration installation. OpenTelemetry Collector and Alloy are forwarders; integrations can continue exporting via the existing supported OTLP ingress. Discovery never silently modifies another collector or scraper configuration.
