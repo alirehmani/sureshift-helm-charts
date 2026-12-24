@@ -26,7 +26,7 @@ jobs:
           chart=charts/sentinel
           mkdir site
           cd "$chart"
-          allowed=(Chart.yaml values.yaml values.schema.json templates/{NOTES.txt,_helpers.tpl,broker.yaml,collector.yaml,network.yaml,rbac.yaml,workload.yaml})
+          allowed=(Chart.yaml values.yaml values.schema.json templates/{NOTES.txt,_helpers.tpl,broker.yaml,collector.yaml,context-jobs.yaml,network.yaml,rbac.yaml,workload.yaml})
           diff -u <(printf '%s\n' "${allowed[@]}" | sort) <(find . ! -type d -printf '%P\n' | sort)
           if find . -type l | grep -q . || grep -riEq 'dkr[.]ecr[.]|BEGIN .*PRIVATE KEY|log_statements|transform/|processors:|ParseJSON|ExtractPatterns|IsMatch[(]|github[.]com/' .; then
             echo "FAIL chart contains unexpected content"
