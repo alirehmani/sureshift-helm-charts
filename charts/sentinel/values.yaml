@@ -82,3 +82,16 @@ operations:
   targets: []
   webhookIPs: []
 
+
+diagnostics:
+  logs: true
+  sources: []
+  # Optional diagnostic CRDs; missing APIs are reported, not required for discovery.
+  extended: true
+  # Pre-existing console-namespace Secret containing only approved query token/CA files.
+  sourceSecret: ""
+  contextJobs:
+    enabled: false
+    admissionConfirmed: false
+    namespaces: []
+    targets: []

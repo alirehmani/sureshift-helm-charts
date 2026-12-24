@@ -1,0 +1,72 @@
+{{- $v := .Values -}}
+{{- if $v.diagnostics.contextJobs.enabled -}}
+{{- if or (ne $v.mode "integration") (not $v.diagnostics.contextJobs.admissionConfirmed) (empty $v.diagnostics.contextJobs.namespaces) }}{{ fail "diagnostic Jobs require integration mode and explicit restricted admission/network-policy readiness" }}{{ end -}}
+{{- $id := printf "sentinel-probe-%s" (sha256sum (printf "%s/%s" .Release.Namespace .Release.Name) | trunc 12) -}}
+{{- range $ns := $v.diagnostics.contextJobs.namespaces }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $id }}
+  namespace: {{ $ns | quote }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $id }}
+  namespace: {{ $ns | quote }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create]
+  - apiGroups: [batch]
+    resources: [jobs]
+    resourceNames: [{{ $id | quote }}]
+    verbs: [delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $id }}
+  namespace: {{ $ns | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sre.name" $ }}
+    namespace: {{ $.Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $id }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $id }}
+  namespace: {{ $ns | quote }}
+spec:
+  podSelector:
+    matchLabels: {sureshift.ai/diagnostic-runner: {{ $id | quote }}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $v.network.dnsNamespace | quote }}}
+          podSelector:
+            matchLabels: {{ toYaml $v.network.dnsLabels | nindent 14 }}
+        {{- range $v.network.dnsIPs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    {{- range $v.diagnostics.contextJobs.targets }}
+    {{- if eq .namespace $ns }}
+    - to: [{ipBlock: {cidr: {{ printf "%s/32" .ip | quote }}}}]
+      ports: [{protocol: TCP, port: {{ int .port }}}]
+    {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}

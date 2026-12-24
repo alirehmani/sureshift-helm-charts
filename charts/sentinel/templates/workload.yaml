@@ -60,6 +60,9 @@ spec:
             {{- end }}
             - {name: ledger, mountPath: /ledger}
             {{- end }}
+            {{- if $v.diagnostics.sourceSecret }}
+            - {name: diagnostic-sources, mountPath: /etc/sre/diagnostic-sources, readOnly: true}
+            {{- end }}
             - {name: discovery, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
           env:
             {{- if $v.metrics.enabled }}
@@ -81,6 +84,14 @@ spec:
             - {name: LISTEN_ADDR, value: "127.0.0.1:8080"}
             {{- if has $v.mode (list "integration" "production") }}
             - {name: SRE_LIVE, value: "true"}
+            - {name: SRE_DIAGNOSTIC_EXTENDED, value: {{ $v.diagnostics.extended | quote }}}
+            {{- if $v.diagnostics.contextJobs.enabled }}
+            {{- $probeID := printf "sentinel-probe-%s" (sha256sum (printf "%s/%s" .Release.Namespace .Release.Name) | trunc 12) }}
+            - name: SRE_CONTEXT_JOBS
+              value: {{ dict "Enabled" true "AdmissionConfirmed" $v.diagnostics.contextJobs.admissionConfirmed "Namespaces" $v.diagnostics.contextJobs.namespaces "Image" $v.images.api "Account" $probeID "Label" $probeID "PullSecrets" $v.imagePullSecrets "Targets" $v.diagnostics.contextJobs.targets | toJson | quote }}
+            {{- end }}
+            - {name: SRE_DIAGNOSTIC_LOGS, value: {{ $v.diagnostics.logs | quote }}}
+            - {name: SRE_DIAGNOSTIC_SOURCES, value: {{ $v.diagnostics.sources | toJson | quote }}}
             - {name: SRE_TARGETS, value: {{ $v.operations.targets | toJson | quote }}}
             {{- if $v.operations.webhookSecret }}
             - {name: SRE_CHANNEL, value: {{ $v.operations.channel | quote }}}
@@ -181,6 +192,10 @@ spec:
         {{- if $v.collector.durable }}
         - name: ledger
           persistentVolumeClaim: {claimName: {{ $name }}-ledger}
+        {{- end }}
+        {{- if $v.diagnostics.sourceSecret }}
+        - name: diagnostic-sources
+          secret: {secretName: {{ $v.diagnostics.sourceSecret | quote }}, defaultMode: 0440}
         {{- end }}
         - name: discovery
           projected:
