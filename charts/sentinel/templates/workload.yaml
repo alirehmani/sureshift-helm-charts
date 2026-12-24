@@ -2,6 +2,7 @@
 {{- $v := .Values }}
 {{- if gt (int $v.retention.routineMinutes) (int $v.retention.evidenceMinutes) }}{{ fail "routineMinutes must not exceed evidenceMinutes" }}{{ end }}
 {{- $prod := eq $v.mode "production" }}
+{{- $auth := include "sre.authMode" . }}
 {{- $name := include "sre.name" . }}
 apiVersion: apps/v1
 kind: Deployment
@@ -48,6 +49,9 @@ spec:
             {{- include "sre.secure" . | nindent 12 }}
           resources: {{ toYaml $v.resources.api | nindent 12 }}
           volumeMounts:
+            {{- if eq $auth "password" }}
+            - {name: admin-verifier, mountPath: /etc/sre/admin, readOnly: true}
+            {{- end }}
             {{- if $v.metrics.enabled }}
             - {name: kubelet, mountPath: /etc/sre/kubelet, readOnly: true}
             {{- end }}
@@ -90,6 +94,10 @@ spec:
             - name: SRE_CONTEXT_JOBS
               value: {{ dict "Enabled" true "AdmissionConfirmed" $v.diagnostics.contextJobs.admissionConfirmed "Namespaces" $v.diagnostics.contextJobs.namespaces "Image" $v.images.api "Account" $probeID "Label" $probeID "PullSecrets" $v.imagePullSecrets "Targets" $v.diagnostics.contextJobs.targets | toJson | quote }}
             {{- end }}
+            {{- with $v.diagnostics.ai }}
+            - {name: SRE_AI_CONFIG, value: {{ dict "Endpoint" .endpoint "IP" .ip "Model" .model "TokenFile" (default "" .tokenFile) | toJson | quote }}}
+            {{- end }}
+            - {name: SRE_DIAGNOSTIC_LOG_TEXT, value: {{ $v.diagnostics.logText | quote }}}
             - {name: SRE_DIAGNOSTIC_LOGS, value: {{ $v.diagnostics.logs | quote }}}
             - {name: SRE_DIAGNOSTIC_SOURCES, value: {{ $v.diagnostics.sources | toJson | quote }}}
             - {name: SRE_TARGETS, value: {{ $v.operations.targets | toJson | quote }}}
@@ -102,6 +110,8 @@ spec:
             {{- end }}
             {{- end }}
             - {name: SRE_RETENTION, value: {{ $v.retention | toJson | quote }}}
+            - {name: SRE_DISCOVERY_EXTENDED, value: {{ $v.discovery.extended | quote }}}
+            - {name: SRE_DISCOVERY_BUDGET, value: {{ $v.discovery.initialBudgetSeconds | quote }}}
             - {name: SRE_CLUSTER_ID, value: {{ $v.clusterID | quote }}}
             - {name: SRE_DISCOVERY_SCOPE, value: {{ $v.discovery.scope | quote }}}
             {{- if eq $v.discovery.scope "namespace" }}
@@ -112,8 +122,11 @@ spec:
             - {name: SRE_DISCOVER_PV, value: {{ $v.discovery.volumes | quote }}}
             - {name: SRE_DISCOVER_INGRESS, value: {{ $v.discovery.ingress | quote }}}
             - {name: SRE_ENV, value: {{ ternary "production" "development" $prod | quote }}}
-            - {name: SRE_AUTH_MODE, value: {{ ternary "oidc" "local" $prod | quote }}}
-            {{- if $prod }}
+            - {name: SRE_AUTH_MODE, value: {{ $auth | quote }}}
+            {{- if eq $auth "password" }}
+            - {name: SRE_UI_ORIGIN, value: {{ $v.auth.origin | quote }}}
+            - {name: SRE_ADMIN_PASSWORD_FILE, value: "/etc/sre/admin/verifier"}
+            {{- else }}
             - {name: SRE_UI_ORIGIN, value: {{ $v.identity.origin | quote }}}
             - {name: SRE_OIDC_ISSUER, value: {{ $v.identity.issuer | quote }}}
             - {name: SRE_OIDC_CLIENT_ID, value: {{ $v.identity.clientID | quote }}}
@@ -122,11 +135,11 @@ spec:
             - name: SRE_OIDC_CLIENT_SECRET
               valueFrom:
                 secretKeyRef: {name: {{ $v.identity.existingSecret | quote }}, key: client-secret}
+            {{- end }}
             {{- if $v.database.existingSecret }}
             - name: SRE_DATABASE_URL
               valueFrom:
                 secretKeyRef: {name: {{ $v.database.existingSecret | quote }}, key: database-url}
-            {{- end }}
             {{- end }}
           startupProbe:
             exec: {command: [/api, healthz]}
@@ -134,7 +147,7 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 40
           readinessProbe:
-            exec: {command: [/api, readyz]}
+            exec: {command: [/api, healthz]}
             periodSeconds: 5
             timeoutSeconds: 4
           livenessProbe:
@@ -154,9 +167,8 @@ spec:
             - {name: PORT, value: "3000"}
             - {name: SRE_ENV, value: {{ ternary "production" "development" $prod | quote }}}
             - {name: SRE_API_URL, value: "http://127.0.0.1:8080"}
-            {{- if $prod }}
-            - {name: SRE_UI_ORIGIN, value: {{ $v.identity.origin | quote }}}
-            {{- end }}
+            - {name: SRE_AUTH_MODE, value: {{ $auth | quote }}}
+            - {name: SRE_UI_ORIGIN, value: {{ ternary $v.identity.origin $v.auth.origin (eq $auth "oidc") | quote }}}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
             - {name: cache, mountPath: /app/.next/cache}
@@ -175,6 +187,13 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
       volumes:
+        {{- if eq $auth "password" }}
+        - name: admin-verifier
+          secret:
+            secretName: {{ $v.auth.local.existingSecret | quote }}
+            defaultMode: 0440
+            items: [{key: {{ $v.auth.local.passwordHashKey | quote }}, path: verifier}]
+        {{- end }}
         {{- if $v.metrics.enabled }}
         - {name: kubelet, configMap: {name: {{ $name }}-metrics}}
         {{- end }}

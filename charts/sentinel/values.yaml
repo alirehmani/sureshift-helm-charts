@@ -5,10 +5,20 @@ images:
   api: ""
   ui: ""
 discovery:
+  extended: true
+  initialBudgetSeconds: 120
   scope: cluster
   nodes: true
   volumes: false
   ingress: true
+# Reference a pre-provisioned Secret. Never pass a password or verifier to Helm.
+auth:
+  mode: local
+  origin: "http://127.0.0.1:3000"
+  local:
+    username: admin
+    existingSecret: ""
+    passwordHashKey: password-hash
 identity:
   origin: ""
   issuer: ""
@@ -85,6 +95,8 @@ operations:
 
 diagnostics:
   logs: true
+  logText: true
+  ai: {}
   sources: []
   # Optional diagnostic CRDs; missing APIs are reported, not required for discovery.
   extended: true

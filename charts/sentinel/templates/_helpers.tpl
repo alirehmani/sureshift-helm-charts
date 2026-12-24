@@ -19,11 +19,23 @@ capabilities: {drop: ["ALL"]}
 readOnlyRootFilesystem: true
 seccompProfile: {type: RuntimeDefault}
 {{- end -}}
+{{- define "sre.authMode" -}}
+{{- if or (eq .Values.auth.mode "oidc") (and .Values.identity.existingSecret (empty .Values.auth.local.existingSecret)) -}}
+oidc
+{{- else -}}
+password
+{{- end -}}
+{{- end -}}
 {{- define "sre.validate" -}}
 {{- $v := .Values -}}
 {{- if or (not (has $v.mode (list "integration" "production"))) $v.metrics.enabled }}{{ fail "Use the integration or production profile and the Metrics API" }}{{ end -}}
 {{- if gt (len .Release.Name) 48 }}{{ fail "release name must be at most 48 characters" }}{{ end -}}
 {{- $prod := eq $v.mode "production" -}}
+{{- with $v.diagnostics.ai }}
+{{- if and .tokenFile (empty $v.diagnostics.sourceSecret) }}{{ fail "a token file requires an existing source Secret" }}{{ end }}
+{{- if not (regexMatch (printf "^https://[^/:]+(:%d)?/[^?#]*chat/completions$" (int .port)) .endpoint) }}{{ fail "check the approved HTTPS endpoint and port" }}{{ end }}
+{{- if and (ne (int .port) 443) (not (contains (printf ":%d/" (int .port)) .endpoint)) }}{{ fail "endpoint port mismatch" }}{{ end }}
+{{- end }}
 {{- if and $v.diagnostics.contextJobs.enabled (or (ne $v.mode "integration") (not $v.diagnostics.contextJobs.admissionConfirmed) (empty $v.diagnostics.contextJobs.namespaces)) }}{{ fail "diagnostic Jobs require integration mode, explicit restricted admission and namespaces" }}{{ end }}
 {{- range $v.diagnostics.sources }}{{ if and (or .external .tokenFile .caFile .tenant) (empty .tlsName) }}{{ fail "managed/authenticated sources require TLS name" }}{{ end }}{{ if and (or .tokenFile .caFile) (empty $v.diagnostics.sourceSecret) }}{{ fail "source credentials require existing Secret" }}{{ end }}{{ end }}
 {{- if has $v.mode (list "integration" "production") }}
@@ -43,12 +55,19 @@ seccompProfile: {type: RuntimeDefault}
 {{- range $v.images }}
 {{- if or (empty .) (and (ne $v.mode "kind") (not (regexMatch "^[a-z0-9._:/-]+@sha256:[a-f0-9]{64}$" .))) }}{{ fail "set both images, with immutable digests in production" }}{{ end -}}
 {{- end }}
-{{- if $prod -}}
+{{- if eq (include "sre.authMode" .) "oidc" -}}
+{{- if not $prod }}{{ fail "OIDC requires production mode" }}{{ end }}
+{{- if $v.auth.local.existingSecret }}{{ fail "choose a single authentication method" }}{{ end }}
 {{- if or (not (regexMatch "^https://[a-zA-Z0-9.-]+(:[0-9]+)?$" $v.identity.origin)) (not (regexMatch "^https://[a-zA-Z0-9.-]+(/[^?#]*)?$" $v.identity.issuer)) (empty $v.identity.clientID) (empty $v.identity.existingSecret) (empty $v.identity.groups) }}{{ fail "HTTPS origin, HTTPS issuer, clientID, existingSecret and group mapping required" }}{{ end -}}
 {{- range $g,$role := $v.identity.groups }}{{ if or (eq $g "*") (empty $g) (not (has $role (list "viewer" "responder" "administrator"))) }}{{ fail "invalid group mapping" }}{{ end }}{{ end -}}
 {{- if or (empty $v.network.issuerCIDRs) (empty $v.network.ingressNamespace) (empty $v.network.ingressLabels) }}{{ fail "configure exact trusted ingress and issuer egress" }}{{ end }}
-{{- else if or $v.identity.origin $v.identity.issuer $v.identity.clientID $v.identity.groups $v.identity.existingSecret $v.database.existingSecret }}{{ fail "Kind and integration modes accept no production identity or database credentials" }}
+{{- else }}
+{{- if or $v.identity.origin $v.identity.issuer $v.identity.clientID $v.identity.groups $v.identity.existingSecret }}{{ fail "local admin cannot use OIDC settings" }}{{ end }}
+{{- if or (empty $v.auth.local.existingSecret) (ne $v.auth.local.username "admin") }}{{ fail "local admin requires existingSecret containing password verifier" }}{{ end }}
+{{- if not (or (regexMatch "^https://[a-zA-Z0-9.-]+(:[0-9]+)?$" $v.auth.origin) (and (not $prod) (regexMatch "^http://(127[.]0[.]0[.]1|localhost)(:[0-9]+)?$" $v.auth.origin))) }}{{ fail "admin origin must use HTTPS or evaluation loopback" }}{{ end }}
+{{- if and $prod (or (empty $v.network.ingressNamespace) (empty $v.network.ingressLabels)) }}{{ fail "configure exact trusted ingress" }}{{ end }}
 {{- end }}
+{{- if and (not $prod) $v.database.existingSecret }}{{ fail "database credentials require production mode" }}{{ end }}
 {{- if and $v.database.existingSecret (empty $v.network.databaseCIDRs) }}{{ fail "provide database egress" }}{{ end }}
 {{- if or (empty $v.network.dnsLabels) (empty $v.network.dnsNamespace) }}{{ fail "DNS selector required" }}{{ end }}
 {{- range (concat $v.network.databaseCIDRs $v.network.issuerCIDRs $v.network.dnsIPs) }}{{ if not (regexMatch "^[a-f0-9A-F.:]+/(32|128)$" .) }}{{ fail "only single-host CIDRs allowed" }}{{ end }}{{ end -}}
